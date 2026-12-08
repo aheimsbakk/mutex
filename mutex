@@ -13,7 +13,9 @@
 set -u
 
 PROG="$(basename "$0")"
-LOCK_DIR="/var/lock"
+# Lock files live in /tmp: world-writable on every POSIX system, while
+# /var/lock (a symlink to /run/lock) is root-only on many.
+LOCK_DIR="/tmp"
 
 # Print the one-line usage summary; usage always goes to stderr so it never
 # mixes with the wrapped command's output.
