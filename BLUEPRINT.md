@@ -48,8 +48,8 @@ implementation-agnostic.
 
 ## State Management
 
-- Persistent state: one empty lock file per lock name, located in the system
-  lock directory, named `mutex_<name>`. No other persistent state.
+- Persistent state: one empty lock file per lock name, located in `/tmp`,
+  named `mutex_<name>`. No other persistent state.
 - Runtime state: the operating system's advisory lock on the lock file, bound
   to the holding process. It is released automatically when the process exits,
   including after a crash.
@@ -106,7 +106,7 @@ exit code 1:
 
 - Bash 4.1 or newer (variable file descriptors).
 - `flock(1)` from util-linux.
-- System lock directory `/var/lock`, writable by the invoking user (on the
-  target platform a symlink to `/run/lock`).
+- Temporary directory `/tmp`, world-writable on every POSIX system, used
+  for the lock files.
 - No authentication, no hardware, no network services, no environment
   secrets.
