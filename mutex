@@ -1,56 +1,110 @@
 #!/bin/bash
 #
+# mutex - run a command while holding a named file lock.
+#
 # Company: NSM NorCERT
 # Author: Arnulf Heimsbakk
 # License: GPLv2
 #
 # Test and see how it works:
-#   for i in {1..25}; do ./mutex -n test -- "echo -n lock $i,; sleep .1; echo release $i" & done
+#   for i in {1..25}; do ./mutex -n test -- sh -c "echo -n lock $i,; sleep .1; echo release $i" & done
 
-function show_help() {
+# Fail on unset variables so a typo cannot expand to an empty string silently.
+set -u
+
+PROG="$(basename "$0")"
+LOCK_DIR="/var/lock"
+
+# Print the one-line usage summary; usage always goes to stderr so it never
+# mixes with the wrapped command's output.
+show_usage() {
+    echo "$PROG [-h] -n name -- command arg1 arg2 .. argN" >&2
+}
+
+# Print full help: usage, option list, and execution notes.
+show_help() {
     show_usage
     cat >&2 <<EOF
 
-  -n name       lock name, creates a file under /var/lock/mutex_\${name}
-  --            command to run with it's all arguments
+  -n name       lock name, creates a file under ${LOCK_DIR}/mutex_\${name}
+  --            command to run with its arguments
 
 Mutex locks in bash implemented with flock.
-All processes started under the same lock name will run mutual exclusive.
+All processes started under the same lock name run mutually exclusive.
+
+The command runs directly, without a shell. Pass the command and its
+arguments as separate words; wrap shell syntax in sh -c '...'.
 
 EOF
 }
 
-function show_usage() {
-    echo "$(basename $0) [-h] -n name -- command arg1 arg2 .. argN" >&2
-}
-
-if [[ "$@" = "" ]]; then
+if [[ $# -eq 0 ]]; then
     show_usage
     exit 1
 fi
 
-while getopts ":n:h" opt
-do
-    case $opt in
-        n)  LOCK_NAME="$OPTARG";;
-        h)  show_help; exit 1;;
-        \?) echo $(basename $0) invalid option: -$OPTARG >&2
-            exit 1
-            ;;
+LOCK_NAME=""
+while getopts ":n:h" opt; do
+    case "$opt" in
+        n)  LOCK_NAME="$OPTARG" ;;
+        h)  show_help; exit 0 ;;
+        :)  echo "$PROG: error: option -$OPTARG requires an argument" >&2
+            show_usage
+            exit 1 ;;
+        \?) echo "$PROG: error: invalid option: -$OPTARG" >&2
+            show_usage
+            exit 1 ;;
     esac
 done
 
-if [[ "$LOCK_NAME" == "" ]]; then
-  show_usage
-  exit 1
+if [[ -z "$LOCK_NAME" ]]; then
+    show_usage
+    exit 1
 fi
 
-LOCK_FILE="/var/lock/mutex_$LOCK_NAME"
+# The lock name becomes part of a filesystem path, so restrict it to a safe
+# character set; this rejects path separators, spaces, and other characters
+# that could escape the lock directory or break the file name.
+if [[ ! "$LOCK_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "$PROG: error: invalid lock name: '$LOCK_NAME'" >&2
+    echo "$PROG: error: use only letters, digits, dot, hyphen, underscore" >&2
+    exit 1
+fi
 
-: >>"$LOCK_FILE"
+if (( OPTIND > $# )); then
+    echo "$PROG: error: no command given" >&2
+    show_usage
+    exit 1
+fi
+
+# flock is an external dependency; check it up front so the failure message
+# names the missing tool instead of surfacing inside the locked block.
+if ! command -v flock >/dev/null 2>&1; then
+    echo "$PROG: error: required command 'flock' not found in PATH" >&2
+    exit 1
+fi
+
+LOCK_FILE="${LOCK_DIR}/mutex_${LOCK_NAME}"
+
+# Create the lock file when missing; suppress the raw shell error and emit
+# one clear message instead (RULES.md III.11). The 2> redirect must come
+# first: bash reports redirection failures to the stderr in effect at that
+# point.
+if ! : 2>/dev/null >>"$LOCK_FILE"; then
+    echo "$PROG: error: cannot write lock file: $LOCK_FILE" >&2
+    echo "$PROG: error: check that $LOCK_DIR exists and is writable" >&2
+    exit 1
+fi
+
+# The redirect binds the descriptor to this block only: when the block ends,
+# the descriptor closes and the kernel drops the lock automatically, even if
+# the process is killed.
 {
-  flock ${fd}
-  eval "${@:OPTIND}"
+    flock "$fd" || {
+        echo "$PROG: error: could not acquire lock: $LOCK_FILE" >&2
+        exit 1
+    }
+    "${@:OPTIND}"
 } {fd}<"$LOCK_FILE"
 
 ###### vim: spell spelllang=en:
